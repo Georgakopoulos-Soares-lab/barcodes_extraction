@@ -1,0 +1,13 @@
+# Build artifacts
+bin/
+barcodes
+merge_bitarrays
+extract_barcodes
+
+# Pipeline outputs
+*.bitarray
+scheduler.json
+
+# Python
+__pycache__/
+*.pyc

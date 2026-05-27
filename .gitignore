@@ -11,3 +11,9 @@ scheduler.json
 # Python
 __pycache__/
 *.pyc
+
+# Downloaded dependencies (nlohmann/json single header)
+include/nlohmann/
+
+# QC test outputs
+qc/tmp/

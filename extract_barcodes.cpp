@@ -57,23 +57,27 @@ static uint64_t popcount_bytes(const uint8_t* data, size_t n){
 }
 
 static void usage(){
-    std::cerr << "Usage: extract_barcodes -k <k> -i <present.bitarray> -o <output_bitarray>\n";
+    std::cerr << "Usage: extract_barcodes -k <k> -i <present.bitarray> -o <output_bitarray> [--encoding gc|lex]\n";
     std::cerr << "\n";
     std::cerr << "Reads a presence bitarray (bit=1 means k-mer observed) and writes the\n";
     std::cerr << "barcode/absent bitarray (bit=1 means k-mer NOT observed).\n";
     std::cerr << "Also validates the input file size matches k (expects (4^k+7)/8 bytes).\n";
+    std::cerr << "  --encoding <mode> : encoding used by the source bitarray: 'gc' (GC%-first, default) or 'lex' (lexicographic base-4).\n";
+    std::cerr << "                     This does not affect the bit manipulation (encoding-agnostic) but is included in output for provenance.\n";
 }
 
 int main(int argc, char** argv){
     int k=-1;
     std::string in_path;
     std::string out_path;
+    std::string encoding = "gc";
 
     for(int i=1;i<argc;++i){
         std::string a = argv[i];
         if(a=="-k" && i+1<argc){ k = std::stoi(argv[++i]); }
         else if(a=="-i" && i+1<argc){ in_path = argv[++i]; }
         else if(a=="-o" && i+1<argc){ out_path = argv[++i]; }
+        else if(a=="--encoding" && i+1<argc){ encoding = argv[++i]; }
         else if(a=="-h" || a=="--help"){ usage(); return 0; }
         else { std::cerr << "Unknown arg: "<<a<<"\n"; usage(); return 2; }
     }
@@ -81,6 +85,9 @@ int main(int argc, char** argv){
     if(k<=0 || k>31 || in_path.empty() || out_path.empty()){
         usage();
         return 2;
+    }
+    if(encoding != "gc" && encoding != "lex"){
+        std::cerr << "Invalid --encoding '" << encoding << "'. Must be 'gc' or 'lex'.\n"; return 2;
     }
 
     const uint64_t num_kmers = 1ULL << (2*k); // 4^k
@@ -119,6 +126,7 @@ int main(int argc, char** argv){
               <<" absent="<<absent
               <<" present_pct="<<(100.0*present/num_kmers)
               <<" absent_pct="<<(100.0*absent/num_kmers)
+              <<" encoding="<<encoding
               <<"\n";
 
     unmap(out);

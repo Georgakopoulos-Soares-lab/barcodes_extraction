@@ -1,19 +1,12 @@
-# Build artifacts
-bin/
-barcodes
-merge_bitarrays
-extract_barcodes
-
-# Pipeline outputs
-*.bitarray
-scheduler.json
-
-# Python
 __pycache__/
-*.pyc
-
-# Downloaded dependencies (nlohmann/json single header)
-include/nlohmann/
-
-# QC test outputs
-qc/tmp/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+bin/
+src/barcodesdb/_bin/*
+!src/barcodesdb/_bin/__init__.py
+*.bitarray
+*.inputs.txt
+*.journal
+.venv/

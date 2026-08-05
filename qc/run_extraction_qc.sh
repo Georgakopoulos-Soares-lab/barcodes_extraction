@@ -44,14 +44,18 @@ for FASTA in "${FASTAS[@]}"; do
         --encoding "$ENCODING" >&2
 
     # Build production bitarray
-    echo "./bin/barcodes -k $K -l <(echo $FASTA) -o qc/tmp/${STEM} -t 1 --encoding ${ENCODING}"
+    echo "./bin/bdb-extract -k $K -l <(echo $FASTA) -o qc/tmp/${STEM} -t 1 --encoding ${ENCODING} --no-revcomp"
     # Create a temporary file list for barcodes
     echo "$FASTA" > "qc/tmp/${STEM}_list.txt"
-    ./bin/barcodes -k "$K" \
+    # --no-revcomp: bruteforce_kmer_truth.py predates reverse-complement marking
+    # and lists only the k-mers literally present. The production default marks a
+    # k-mer's reverse complement too, so the two only agree with RC disabled.
+    ./bin/bdb-extract -k "$K" \
         -l "qc/tmp/${STEM}_list.txt" \
         -o "qc/tmp/${STEM}" \
         -t 1 \
         --encoding "$ENCODING" \
+        --no-revcomp \
         > "$LOG" 2>&1
 
     if [ ! -f "$BITARRAY" ]; then

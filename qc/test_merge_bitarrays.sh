@@ -47,7 +47,7 @@ MERGED_BITARRAY="qc/tmp/merge_merged.bitarray"
 echo "Building individual bitarrays..." >&2
 
 echo "$PART1_FASTA" > "qc/tmp/merge_part1_list.txt"
-./bin/barcodes -k "$K" \
+./bin/bdb-extract -k "$K" \
     -l "qc/tmp/merge_part1_list.txt" \
     -o "qc/tmp/merge_part1" \
     -t 1 \
@@ -55,7 +55,7 @@ echo "$PART1_FASTA" > "qc/tmp/merge_part1_list.txt"
     > /dev/null 2>&1
 
 echo "$PART2_FASTA" > "qc/tmp/merge_part2_list.txt"
-./bin/barcodes -k "$K" \
+./bin/bdb-extract -k "$K" \
     -l "qc/tmp/merge_part2_list.txt" \
     -o "qc/tmp/merge_part2" \
     -t 1 \
@@ -66,7 +66,7 @@ echo "$PART2_FASTA" > "qc/tmp/merge_part2_list.txt"
 echo "Building combined bitarray directly..." >&2
 
 echo "$COMBINED_FASTA" > "qc/tmp/merge_combined_list.txt"
-./bin/barcodes -k "$K" \
+./bin/bdb-extract -k "$K" \
     -l "qc/tmp/merge_combined_list.txt" \
     -o "qc/tmp/merge_combined" \
     -t 1 \
@@ -76,7 +76,7 @@ echo "$COMBINED_FASTA" > "qc/tmp/merge_combined_list.txt"
 # ── Merge the partial bitarrays ────────────────────────────────────────
 echo "Merging partial bitarrays..." >&2
 
-./bin/merge_bitarrays -k "$K" \
+./bin/bdb-merge -k "$K" \
     -o "$MERGED_BITARRAY" \
     "$PART1_BITARRAY" \
     "$PART2_BITARRAY" \

@@ -1,5 +1,13 @@
 # barcodesDB extraction implementation QC
 
+> **Note (barcodesdb 1.0):** this report documents the original QC of the
+> extraction pipeline. The checks below are now superseded by `barcodesdb
+> selftest`, which runs 28 checks including all of these plus reverse-complement,
+> FASTQ, multi-k, resume and dump/query verification. Binary names changed in
+> 1.0 (`barcodes` -> `bdb-extract`, `merge_bitarrays` -> `bdb-merge`), and the
+> separate `extract_barcodes` inversion step was removed because `bdb-dump`
+> reads absent k-mers directly from the presence bitmap.
+
 ## Purpose
 This QC suite validates the correctness of the barcode extraction and bitmap construction pipeline used to derive absent k-mers. It provides synthetic ground-truth validation, merge verification, absent-bitarray inversion verification, and an optional real-source spot check.
 
@@ -13,7 +21,7 @@ This QC suite validates the correctness of the barcode extraction and bitmap con
 - **Encoding used:** GC%-first (`--encoding gc`, the pipeline default)
 - **Validation procedure:**
   1. A Python brute-force validator (`qc/bruteforce_kmer_truth.py`) reproduces the production `GCEncoder` indexing and enumerates all observed/absent k-mers directly from each FASTA.
-  2. The production `bin/barcodes` builds a dense presence bitarray from the same FASTA.
+  2. The production `bin/bdb-extract` builds a dense presence bitarray from the same FASTA.
   3. `qc/bitarray_check.py` compares every bit in the production bitarray against the brute-force truth.
 - **Expected observed k-mers:** Determined exhaustively for small k.
 - **Bitmap observed k-mers:** Determined by scanning the production bitarray.
@@ -23,14 +31,16 @@ This QC suite validates the correctness of the barcode extraction and bitmap con
 ## Merge validation
 
 - **Partial bitarrays:** Built from `qc/tmp/merge_part1.fa` (ACGTACGT) and `qc/tmp/merge_part2.fa` (TTTTGGGG) independently.
-- **Merged bitarray:** Produced by `bin/merge_bitarrays` via bytewise OR.
-- **Direct combined bitarray:** Built by `bin/barcodes` from the concatenated sequence.
+- **Merged bitarray:** Produced by `bin/bdb-merge` via bytewise OR.
+- **Direct combined bitarray:** Built by `bin/bdb-extract` from the concatenated sequence.
 - **Byte-for-byte equality:** Confirmed with `cmp --silent`.
 
 ## Absent-bitarray inversion validation
 
-- **Presence bitarray:** Built by `bin/barcodes` from synthetic_simple.fa.
+- **Presence bitarray:** Built by `bin/bdb-extract` from synthetic_simple.fa.
 - **Absent bitarray:** Produced by `bin/extract_barcodes -i <presence> -o <absent>`.
+  *(Historical: removed in 1.0. `bdb-dump` now reads absent k-mers straight from
+  the presence bitmap, so no inverted copy is materialised.)*
 - **present + absent = 4^k:** Confirmed (every bit is either observed or absent).
 - **Bytewise complement:** Confirmed (absent byte = ~presence byte with last-byte mask for padding bits).
 

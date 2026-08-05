@@ -1,208 +1,312 @@
-# Barcodes pipeline (replication directory)
+# barcodesdb
 
-This directory contains a minimal, self-contained pipeline for computing a DNA k-mer **presence bitarray** from a large genome FASTA collection, and merging partial results produced across multiple Slurm tasks.
-
-The core idea is to represent all possible DNA k-mers as a dense bitarray of size $4^k$ bits. While scanning input sequences, we set the bit for every observed k-mer (A/C/G/T only). The complement (bits that remain 0) represents k-mers **not observed** in the dataset.
-
-## Files
-
-- Makefile
-  - Build entrypoint. Run `make` first to compile the core binaries into `bin/`.
-  - Automatically downloads the [nlohmann/json](https://github.com/nlohmann/json) single-header dependency if missing (via `curl` or `wget`).
-  - Additional targets: `make deps` (download deps only), `make optional` (includes `extract_barcodes`), `make clean` (remove artifacts), `make clean-deps` (remove downloaded headers), `make distclean` (remove everything).
-  - Option: `make ZLIB=0` to build without `.gz` support.
-
-- build_scheduler.py
-  - Recursively scans an input directory and produces `scheduler.json`: a JSON object mapping bucket ids to lists of genome file paths.
-  - This is used for load balancing and for splitting work across Slurm tasks via `--part-index/--part-count`.
-
-- barcodes.cpp
-  - Multi-threaded scanner supporting two k-mer encoding schemes (selectable via `--encoding gc|lex`):
-    - **`gc` (default)** — GC%-first ordering with lexicographic tie-break (A<C<G<T) within each GC bucket.
-    - **`lex`** — Simple base-4 lexicographic order: 0=AAA...A, 1=AAA...C, ..., 4^k-1=TTT...T.
-  - Reads either `-j scheduler.json` (recommended for Slurm runs) or `-l genomes.txt` (newline-delimited file paths).
-  - Produces `<output_prefix>.bitarray` (mmap-backed) and prints simple stats.
-  - Valid bases are **A/C/G/T** (case-insensitive). Any k-mer window containing a non-ACGT character is skipped.
-  - Supports `.gz` inputs when compiled/linked with zlib (`-lz`).
-
-- merge_bitarrays.cpp
-  - Merges any number of `.bitarray` files with a bytewise OR using mmap + threads.
-
-- extract_barcodes.cpp
-  - OPTIONAL utility.
-  - Validates a bitarray file is the correct size for a given `k`, and can invert a **presence** bitarray (bit=1 observed) into an **absent** bitarray (bit=1 NOT observed).
-  - Encoding-agnostic; accepts `--encoding gc|lex` for provenance tracking in output.
-
-- run_pipeline_slurm.sh
-  - Orchestration script intended to be run inside a Slurm allocation.
-  - Steps: compile → `srun` parts → merge.
-  - Assumes you already created `scheduler.json` with `build_scheduler.py`.
-
-## Recommended order
-
-1) Build the binaries
-
-From the repository root (or from this directory):
-
-- `make`
-
-This will automatically download the [nlohmann/json](https://github.com/nlohmann/json) header (if missing) and compile the core pipeline binaries:
-- `bin/barcodes`
-- `bin/merge_bitarrays`
-
-To also build the optional `extract_barcodes`:
-- `make optional`
-
-2) Create a scheduler.json
-
-Given a directory containing your genome FASTA files:
-
-- `python3 build_scheduler.py --input-dir /path/to/genomes --suffix .fna.gz --buckets 400 --strategy round-robin --output /path/to/scheduler.json`
-
-3) Run the orchestration on Slurm (produces the presence array)
-
-Submit a job that requests the nodes/cores you want, and pass `--scheduler-json` and `--output-dir`:
-
-- `sbatch -A <project> -p <partition> -N 2 -n 2 --ntasks-per-node=1 --cpus-per-task=<cores_per_node> -t 48:00:00 \
-    ./run_pipeline_slurm.sh --k 18 --scheduler-json /path/to/scheduler.json --output-dir /scratch/$USER/barcodes_k18 --parts 2 --threads <cores_per_node>`
-
-Expected outputs in `--output-dir`:
-- `bitarray_part1_k18.bitarray`, `bitarray_part2_k18.bitarray`, ...
-- `merged_k18.bitarray` (presence bitarray)
-
-### How nodes/cores are used
-
-- Multi-node splitting is done by scheduler bucket id.
-  - The scheduler JSON keys are integer bucket ids (`"0"`, `"1"`, ...).
-  - Each Slurm task receives a disjoint subset of buckets using round-robin: bucket `id` is processed by task `id % PARTS`.
-
-- One output array per Slurm task.
-  - `run_pipeline_slurm.sh` launches `PARTS` tasks via `srun`.
-  - Each task writes one file: `bitarray_part<LABEL>_k<K>.bitarray`.
-  - If you request 2 nodes and use `--ntasks-per-node=1` with `--parts 2` (or leave default), you will get 2 part arrays.
-
-- CPU usage is per task, via threads.
-  - `--threads` controls the size of a thread pool inside each task.
-  - Threads dynamically pull scheduler buckets/files from a shared queue (it is not “one CPU core per key”).
-  - Usual practice: set `--threads` equal to `--cpus-per-task`.
-
-## Optional: build/use extract_barcodes
-
-Build it:
-- `make optional`
-
-Invert a merged presence bitarray into an absent-kmer bitarray:
-- `./bin/extract_barcodes -k 18 -i /scratch/$USER/barcodes_k18/merged_k18.bitarray -o /scratch/$USER/barcodes_k18/barcodes_k18.bitarray --encoding gc`
-
-## K-mer encoding
-
-The scanner supports two encoding schemes, selectable via `--encoding gc|lex`:
-
-| Mode | Encoder | Ordering | Precomputation |
-|------|---------|----------|----------------|
-| `gc` (default) | `GCEncoder` | GC%-first, then A<C<G<T | Binomial coefficients (O(k²)) |
-| `lex` | `LexEncoder` | Pure base-4 lexicographic: 0=AAA...A, 1=AAA...C, ..., 4ᵏ‑1=TTT...T | None (O(k) per k-mer) |
-
-Both produce a bitarray of the same size (`4ᵏ/8` bytes). Bitarrays produced with different encodings are **not interchangeable** — use the same encoding throughout the pipeline.
-
-## Build options
-
-If your environment does not have zlib available and you do not need `.gz` support:
-
-- `make ZLIB=0`
-
-To use a specific version of the nlohmann/json dependency:
-
-- `make JSON_VERSION=v3.11.2`
-
-Other Makefile targets:
-
-| Target | Description |
-|--------|-------------|
-| `make` | Download deps + build core binaries (`barcodes`, `merge_bitarrays`) |
-| `make optional` | Also build `extract_barcodes` |
-| `make deps` | Download dependencies only (no build) |
-| `make clean` | Remove build artifacts (keep downloaded headers) |
-| `make clean-deps` | Remove downloaded headers only |
-| `make distclean` | Remove everything (artifacts + headers) |
-
-## Build (manual g++)
-
-From this directory:
+**Find DNA barcodes that occur nowhere in a sequence database you choose.**
 
 ```bash
-# Download nlohmann/json.hpp first if needed, then compile:
-curl -fsSL https://github.com/nlohmann/json/releases/download/v3.11.3/json.hpp \
-  -o ../include/nlohmann/json.hpp
-mkdir -p ../include/nlohmann
-
-g++ -O3 -march=native -DNDEBUG -std=c++17 -pthread -I../include \
-  -o bin/barcodes barcodes.cpp -lz
-
-g++ -O3 -march=native -DNDEBUG -std=c++17 -pthread \
-  -o bin/merge_bitarrays merge_bitarrays.cpp
-
-g++ -O3 -march=native -DNDEBUG -std=c++17 -pthread \
-  -o bin/extract_barcodes extract_barcodes.cpp
+pip install barcodesdb
 ```
 
-Notes:
-- `-lz` is required if you want to read `.gz` inputs.
-- If you use `make`, the nlohmann/json dependency is downloaded automatically.
+Given a collection of genomes, metagenomes or raw sequencing reads, `barcodesdb`
+records every k-mer that occurs anywhere in it. The k-mers left over — the ones
+that never appear — are barcode candidates: synthetic sequences that cannot be
+confused with real sequence from that collection.
 
-## Run (Slurm)
-This repo includes [run_pipeline_slurm.sh](run_pipeline_slurm.sh) to run the pipeline on Slurm.
+That property is what makes them useful. A barcode that already exists somewhere
+in your organism's genome will show up in your sequencing reads whether or not
+your construct is there, and you cannot tell the two apart. A barcode absent from
+the whole database cannot produce that ambiguity.
 
-## Implementation QC
+**The database is yours.** Point it at the tree of life, at one bacterial genome,
+at your lab's assemblies, or at a metagenome from the environment you actually
+work in. "Absent" always means *absent from what you indexed*, and the tool is
+built so you can state exactly what that was — and re-check any candidate against
+it later.
 
-A QC suite is provided in `qc/` to validate the correctness of the extraction pipeline using synthetic ground-truth data.
+---
 
-### Synthetic ground-truth validation
+## Quick start
 
-Three FASTA files with known k-mer content (`qc/data/synthetic_simple.fa`, `synthetic_homopolymer.fa`, `synthetic_multirecord.fa`) are processed through the production pipeline. A brute-force Python validator (`qc/bruteforce_kmer_truth.py`) independently enumerates all observed and absent k-mers for small k using the same GC%-first encoding. The bitarray checker (`qc/bitarray_check.py`) compares every bit in the production output against the ground truth.
-
-Run:
 ```bash
-bash qc/run_extraction_qc.sh            # k=4, encoding=gc (default)
-bash qc/run_extraction_qc.sh 5 lex      # k=5, encoding=lex (optional)
+# 1. index everything under a directory (FASTA/FASTQ, plain or gzipped)
+barcodesdb build -k 18 -i my_genomes/ -o mydb
+
+# 2. see how much barcode space you have
+barcodesdb stats -d mydb.bitarray
+
+# 3. pull 1000 usable barcodes
+barcodesdb dump -d mydb.bitarray \
+    --gc-min 40 --gc-max 60 --max-homopolymer 3 --min-entropy 1.8 \
+    -n 1000 > barcodes.txt
+
+# 4. check any sequence against the database
+barcodesdb query -d mydb.bitarray GCTCCCTGTAAGACCCCA
 ```
 
-### Merge validation
+A real run on two *Drosophila* genomes (84 MB gzipped), start to finish:
 
-`qc/test_merge_bitarrays.sh` builds separate bitarrays from two FASTA records, merges them with `bin/merge_bitarrays`, and compares byte-for-byte against a single bitarray built from the combined sequence.
+```console
+$ barcodesdb build -k 12,13,14 -i genomes/ -o droso
+[barcodesdb] found 2 input file(s), 83.9 MB
+  k=12  16777216 k-mers  2 MiB  -> droso_k12.bitarray
+  k=13  67108864 k-mers  8 MiB  -> droso_k13.bitarray
+  k=14  268435456 k-mers  32 MiB  -> droso_k14.bitarray
+encoding=gc  revcomp=on (in-line)  bitmap memory ~0.04 GiB
+[done][all] k=12 present=16747733 absent(barcodes)=29483
+[done][all] k=13 present=62504354 absent(barcodes)=4604510
+[done][all] k=14 present=169026384 absent(barcodes)=99409072
 
-Run:
+$ barcodesdb dump -d droso_k14.bitarray --gc-min 40 --gc-max 60 --max-homopolymer 3 -n 5
+AAGATTGTTGGCCT
+AAGATTGTTGGGAG
+AAGATTGTTGGGCT
+AAGATTGTTGGGTC
+AAGATTGTTGGGTG
+
+$ barcodesdb query -d droso_k14.bitarray AAAAAAAAAAAAAA
+sequence        verdict   index  matched_strand
+AAAAAAAAAAAAAA  PRESENT   0      fwd
+```
+
+Note the shape of that result: at k=12 barely any 12-mer is unused, and by k=14
+over a third of the space is free. **Barcode space appears suddenly as k grows**,
+and where that transition falls depends entirely on how much sequence you index.
+Two fly genomes leave room at k=14; hundreds of thousands of genomes do not (see
+[Scale](#scale)).
+
+---
+
+## Install
+
 ```bash
-bash qc/test_merge_bitarrays.sh
+pip install barcodesdb
 ```
 
-### Absent-bitarray inversion validation
+The core is C++ and is compiled during install, so you need a C++17 compiler and
+zlib headers:
 
-`qc/test_extract_barcodes_inversion.sh` builds a presence bitarray, inverts it with `bin/extract_barcodes`, and confirms that every bit is correctly flipped and that `present + absent = 4^k`.
+| platform | command |
+|---|---|
+| Debian / Ubuntu | `sudo apt install build-essential zlib1g-dev` |
+| RHEL / Fedora | `sudo dnf install gcc-c++ zlib-devel` |
+| macOS | `xcode-select --install` |
+| conda | `conda install -c conda-forge cxx-compiler zlib` |
 
-Run:
+Then confirm the install actually works — this takes a few seconds and needs no
+data:
+
+```console
+$ barcodesdb selftest
+...
+28/28 checks passed
+This installation reproduces the reference encoding exactly.
+```
+
+Build knobs, if you need them:
+
+| variable | effect |
+|---|---|
+| `CXX` | compiler to use |
+| `BARCODESDB_MARCH=1` | add `-march=native` (faster, but the binary will not run on an older CPU) |
+| `BARCODESDB_CXXFLAGS` | replace the default `-O3 -DNDEBUG` |
+| `BARCODESDB_NO_ZLIB=1` | build without gzip support |
+
+---
+
+## Commands
+
+Every command carries worked examples in its own `--help`.
+
+| command | what it does |
+|---|---|
+| `build` | scan sequences, record which k-mers occur |
+| `stats` | how many k-mers occur, how many are free |
+| `dump` | list the absent k-mers, with filters |
+| `query` | check whether given sequences occur |
+| `merge` | combine bitmaps from parallel runs |
+| `scheduler` | plan a multi-node build |
+| `info` | version, detected cores, installed programs |
+| `selftest` | verify the installation against an independent reference |
+
+### `build`
+
 ```bash
-make optional
-bash qc/test_extract_barcodes_inversion.sh
+barcodesdb build -k 16,17,18 -i genomes/ reads/ -o mydb
 ```
 
-### Optional real-source spot check
+- **FASTA and FASTQ**, plain or gzipped, mixed freely in one run. FASTQ is parsed
+  as FASTQ: quality lines are never treated as sequence, and a k-mer never spans
+  two reads.
+- **Several k in one pass.** `-k 16,17,18` reads the collection once, not three
+  times. All requested bitmaps are held at once, so budget 4^k bits per k
+  (k=16 → 512 MB, k=17 → 2 GB, k=18 → 8 GB).
+- **Both strands by default.** Observing a k-mer marks its reverse complement
+  too, so a reported barcode is absent from both strands. `--no-revcomp` disables
+  this for strand-specific work.
+- **All cores by default**, or `-t N`. The default comes from this process's CPU
+  affinity mask rather than the machine's core count, so it stays correct inside
+  a Slurm allocation, cgroup or container.
+- **Resumable.** `--resume mydb.journal` records finished work; rerun the same
+  command after an interruption and it continues instead of starting over.
 
-`qc/spotcheck_real_source_absence.py` independently re-scans original source FASTA files to confirm that sampled barcodes are truly absent.
+### `dump`
 
-Run:
+Filters run inside the C++ scan, so narrowing the output is nearly free:
+
 ```bash
-python3 qc/spotcheck_real_source_absence.py \
-    --barcodes-file <barcodes.txt> \
-    --source-fasta-list <sources.txt> \
-    --k <k>
+barcodesdb dump -d mydb.bitarray \
+    --gc-min 40 --gc-max 60 \      # GC content window
+    --max-homopolymer 3 \          # no AAAA / GGGG runs
+    --min-entropy 1.8 \            # reject low-complexity sequence
+    --not-contains GAATTC \        # avoid an EcoRI site (checked on both strands)
+    -n 1000
 ```
 
-## Tips
+`--count` reports how many barcodes pass the filters without emitting any.
 
-- Memory: bitarray size is $4^k$ bits = $4^k/8$ bytes.
-  - Example: $k=18$ → $4^{18}$ bits = $2^{36}$ bits = 8 GiB.
-- Performance: choose `--strategy size-balanced` for better load balance if file sizes vary widely (requires `stat()` calls).
-- Splitting: keep `--parts` equal to the number of tasks launched by `srun` (usually equals your total nodes when `--ntasks-per-node=1`).
-- Encoding: use `--encoding gc` (default) or `--encoding lex` with both `barcodes` and `extract_barcodes`. Bitarrays from different encodings are **not interchangeable**.
-- `LexEncoder` is slightly faster than `GCEncoder` (no binomial lookups), but both are O(k) per k-mer.
+### `query`
+
+The command for checking a candidate against a database — yours or someone
+else's:
+
+```bash
+barcodesdb query -d mydb.bitarray GCTCCCTGTAAGACCCCA
+barcodesdb query -d mydb.bitarray -f candidates.txt
+
+# barcodes from one database, checked against another
+barcodesdb dump -d mydb.bitarray -n 100 | barcodesdb query -d other.bitarray -f -
+```
+
+A sequence is `PRESENT` if it occurs on **either** strand; the `matched_strand`
+column says which. `--one-strand` restricts the check to the forward strand.
+
+---
+
+## Running at scale
+
+Split one collection across nodes, then merge. Presence is a monotone OR, so
+merging partial runs is exact.
+
+```bash
+# plan balanced buckets (largest files placed first)
+barcodesdb scheduler -i genomes/ reads/ --buckets 4000 -o sched.json
+
+# each node runs one part
+barcodesdb build -k 16,17,18 -j sched.json -o part1 --part-index 0 --part-count 2
+barcodesdb build -k 16,17,18 -j sched.json -o part2 --part-index 1 --part-count 2
+
+# combine
+barcodesdb merge -o mydb_k18.bitarray part1_k18.bitarray part2_k18.bitarray
+```
+
+One caveat worth planning around: **a gzipped file is one unit of work**, because
+a gzip stream cannot be decompressed from an arbitrary offset. A single 20 Gbp
+FASTQ will occupy one thread for its whole duration no matter how many cores you
+have. If large read sets dominate your input, split them first on 4-line
+boundaries:
+
+```bash
+zcat big.fastq.gz | split -l 8000000 -d --filter='gzip > $FILE.fastq.gz' - shard.
+```
+
+<a name="scale"></a>
+## Scale
+
+The reference database behind the barcodesDB paper was built with this tool:
+**403,199 NCBI complete genome assemblies (302 GB) plus 12 SRA metagenome runs
+(215 Gbp of raw marine, soil and gut reads)**, indexed for k=14–18 in a single
+pass on 2 nodes × 144 cores in **11 h 38 min**.
+
+| k | k-mer space | absent (barcodes) | % free |
+|---:|---:|---:|---:|
+| 14 | 268,435,456 | 0 | 0% |
+| 15 | 1,073,741,824 | 0 | 0% |
+| 16 | 4,294,967,296 | 4,634 | 0.0001% |
+| 17 | 17,179,869,184 | 43,833,856 | 0.26% |
+| 18 | 68,719,476,736 | 5,845,777,189 | 8.5% |
+
+This is the saturation effect in full. Against a database that size there is **no**
+14-mer or 15-mer left anywhere, and only 4,634 free 16-mers in the entire space —
+too few to build a library from. Practical barcode design against a
+tree-of-life-scale database starts at **k=17**, with k=18 giving real freedom.
+
+Query cost, for reference: counting all 5.8 billion absent 18-mers in the 8 GB
+bitmap takes **80 s** on 8 threads; a GC-filtered dump returns in **milliseconds**,
+because under the default encoding GC content maps to contiguous index ranges and
+the scan skips most of the bitmap outright.
+
+---
+
+## How it works
+
+For each k, a dense bitmap of `4^k` bits — one bit per possible k-mer. Scanning
+sets the bit of every observed k-mer; bits still zero at the end are the barcodes.
+
+Storing one **bit** rather than a counter is what makes tree-of-life scale
+feasible: at k=18 a 32-bit counter per k-mer would need ~275 GB, whereas the
+bitmap needs 8 GB and fits on an ordinary node.
+
+Bitmaps are plain files with no header: `ceil(4^k / 8)` bytes, with k-mer `i` at
+bit `i & 7` of byte `i >> 3`. Two index encodings are available (`--encoding`),
+and the same choice must be used for `build`, `dump` and `query`:
+
+- **`gc`** (default) — ordered by GC count, then A\<C\<G\<T within each GC block.
+  Equal-GC k-mers occupy contiguous ranges, which is what makes GC-filtered dumps
+  fast.
+- **`lex`** — plain base-4: A=0, C=1, G=2, T=3.
+
+Both are exact bijections onto `[0, 4^k)`, and both are invertible — that is how
+`dump` turns an absent bit position back into a sequence.
+
+---
+
+## Correctness
+
+`barcodesdb selftest` runs 28 checks in a few seconds, comparing the compiled
+programs against a Python re-implementation of the encoding that **shares no code
+with them**:
+
+- every one of the `4^k` bits verified against the reference at k=4 and k=6, for
+  both encodings, with reverse complement on and off
+- one multi-k pass produces bit-identical results to separate single-k passes
+- FASTQ quality lines are provably excluded; no k-mer spans two reads
+- a sharded build merges back to exactly the unified result
+- an interrupted build, resumed, equals an uninterrupted one bit-for-bit
+- gzipped input equals plain, lowercase equals uppercase, wrapped FASTA equals
+  unwrapped, windows containing `N` are skipped
+- k-mers straddling the internal 5 MB streaming boundary are recorded on both
+  strands
+- every barcode from `dump` is confirmed absent, and `query` agrees
+
+Because the encoding is purely combinatorial and parameterised only by k — no
+heuristics, no approximation, no data-dependent branches — correctness proven
+exhaustively at small k carries over to k=18.
+
+---
+
+## What "absent" does and does not mean
+
+Worth being precise about, because it is the entire basis of the method:
+
+- **Absence is relative to what you indexed.** A barcode from a database of
+  complete bacterial genomes may well occur in a draft assembly, a transcriptome,
+  or an organism nobody has sequenced yet. If that matters for your application,
+  index those too — that is what this tool is for.
+- **Absence is a snapshot.** New sequences are deposited constantly. Re-run
+  `build` on an updated download and re-check candidates with `query`.
+- **Exact matches only.** A barcode absent from the database may still have
+  near-matches in it, differing by one or two bases. If partial hybridisation
+  matters for your assay, filter further downstream.
+- **Raw reads carry sequencing errors.** Indexing FASTQ marks error-containing
+  k-mers as present, which only ever *removes* candidate barcodes. That is the
+  conservative direction, but it does make the barcode set smaller than the
+  underlying biology strictly requires.
+
+---
+
+## Citation
+
+If you use this tool, please cite the barcodesDB paper (Patsakis et al.).
+
+## License
+
+MIT — see [LICENSE](LICENSE).

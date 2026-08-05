@@ -1,0 +1,12 @@
+include README.md
+include LICENSE
+include CHANGELOG.md
+include Makefile
+recursive-include cpp *.cpp *.hpp
+recursive-include qc *.py *.sh *.md *.fa
+recursive-include tests *.py
+global-exclude __pycache__ *.py[cod] *.so
+prune src/barcodesdb/_bin
+prune qc/tmp
+prune dist
+prune build

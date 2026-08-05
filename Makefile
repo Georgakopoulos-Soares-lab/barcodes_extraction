@@ -1,90 +1,74 @@
-# Makefile for the barcodes replication pipeline
+# Build the barcodesdb core programs without pip.
 #
-# Usage:
-#   make            # builds all binaries into ./bin (auto-downloads dependencies)
-#   make deps       # download dependencies only
-#   make clean      # remove build artifacts
-#   make clean-deps # remove downloaded dependencies
-#   make distclean  # clean everything (artifacts + deps)
+#   make            # build everything into ./bin
+#   make test       # build, then run the correctness suite against ./bin
+#   make clean
+#
+# Most users should just `pip install barcodesdb`, which runs this compilation
+# for them and puts the programs behind the `barcodesdb` command. This Makefile
+# is for working on the C++ directly, or for environments without pip.
 #
 # Options:
-#   ZLIB=0          # disable zlib (no .gz support)
-#   JSON_VERSION=x  # nlohmann/json release tag (default: v3.11.3)
+#   ZLIB=0          build without gzip support (.gz input unavailable)
+#   MARCH=1         add -march=native (faster, but the binary will not run on an
+#                   older CPU than the build machine)
 
-CXX ?= g++
-CXXFLAGS ?= -O3 -march=native -DNDEBUG -std=c++17 -pthread
-CPPFLAGS ?= -I../include
+CXX      ?= g++
+OPT      ?= -O3 -DNDEBUG
+CXXFLAGS ?= $(OPT) -std=c++17 -pthread -Wall -Wextra
+CPPFLAGS ?= -Icpp
 
-# ── Directories ────────────────────────────────────────────────────────────
 BIN_DIR := bin
+SRC_DIR := cpp
 
-# ── Binary paths ──────────────────────────────────────────────────────────
-BARCODES_BIN  := $(BIN_DIR)/barcodes
-MERGE_BIN     := $(BIN_DIR)/merge_bitarrays
-EXTRACT_BIN   := $(BIN_DIR)/extract_barcodes
+PROGRAMS := bdb-extract bdb-merge bdb-dump bdb-query
+BINARIES := $(addprefix $(BIN_DIR)/,$(PROGRAMS))
+HEADERS  := $(SRC_DIR)/common.hpp $(SRC_DIR)/encoders.hpp $(SRC_DIR)/json_mini.hpp
 
-# ── nlohmann/json dependency ──────────────────────────────────────────────
-JSON_VERSION ?= v3.11.3
-JSON_DIR    := ../include/nlohmann
-JSON_HPP    := $(JSON_DIR)/json.hpp
-JSON_URL    := https://github.com/nlohmann/json/releases/download/$(JSON_VERSION)/json.hpp
-
-# ── Phony targets ──────────────────────────────────────────────────────────
-.PHONY: all optional deps clean clean-deps distclean
-
-# ── Default target (must be first!) ────────────────────────────────────────
-all: deps $(BARCODES_BIN) $(MERGE_BIN)
-
-# Optional utility (not required by the pipeline)
-optional: deps $(EXTRACT_BIN)
-
-# Download dependencies (no build)
-deps: $(JSON_HPP)
-
-# Download the single-header json.hpp if missing (via curl or wget)
-$(JSON_HPP):
-	@echo ">>> Downloading nlohmann/json.hpp $(JSON_VERSION) ..."
-	@mkdir -p $(JSON_DIR)
-	curl -fsSL $(JSON_URL) -o $(JSON_HPP) 2>/dev/null \
-	  || wget -q $(JSON_URL) -O $(JSON_HPP) 2>/dev/null \
-	  || { echo "ERROR: Could not download nlohmann/json.hpp."; \
-	       echo "       Install curl or wget, or manually place json.hpp at:"; \
-	       echo "       $(abspath $(JSON_HPP))"; \
-	       exit 1; }
-	@echo ">>> Downloaded $(JSON_HPP)"
-
-# ── zlib support ──────────────────────────────────────────────────────────
 ZLIB ?= 1
 ifeq ($(ZLIB),1)
-  LDLIBS_Z ?= -lz
+  CPPFLAGS += -DHAVE_ZLIB
+  LDLIBS_Z := -lz
 else
-  LDLIBS_Z ?=
+  LDLIBS_Z :=
 endif
 
-# Optional utility (not required by the pipeline)
-optional: deps $(EXTRACT_BIN)
+MARCH ?= 0
+ifeq ($(MARCH),1)
+  CXXFLAGS += -march=native
+endif
 
-# Download dependencies (no build)
-deps: $(JSON_HPP)
+# Statically link the C++ runtime when the toolchain allows it. Without this the
+# binaries bind to the build host's libstdc++ and fail with a GLIBCXX version
+# error when run from a different environment on the same machine.
+STATIC_RT := $(shell printf 'int main(){return 0;}' > /tmp/.bdb_probe.cpp 2>/dev/null && \
+             $(CXX) -static-libstdc++ -static-libgcc -o /tmp/.bdb_probe /tmp/.bdb_probe.cpp \
+             >/dev/null 2>&1 && echo "-static-libstdc++ -static-libgcc"; \
+             rm -f /tmp/.bdb_probe /tmp/.bdb_probe.cpp)
 
-# ── Build rules ────────────────────────────────────────────────────────────
+.PHONY: all test clean
+
+all: $(BINARIES)
+
 $(BIN_DIR):
 	mkdir -p $(BIN_DIR)
 
-$(BARCODES_BIN): barcodes.cpp $(JSON_HPP) | $(BIN_DIR)
-	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -o $@ $< $(LDLIBS_Z)
+$(BIN_DIR)/bdb-extract: $(SRC_DIR)/extract.cpp $(HEADERS) | $(BIN_DIR)
+	$(CXX) $(CXXFLAGS) $(CPPFLAGS) $(STATIC_RT) -o $@ $< $(LDLIBS_Z)
 
-$(MERGE_BIN): merge_bitarrays.cpp | $(BIN_DIR)
-	$(CXX) $(CXXFLAGS) -o $@ $<
+$(BIN_DIR)/bdb-dump: $(SRC_DIR)/dump.cpp $(HEADERS) | $(BIN_DIR)
+	$(CXX) $(CXXFLAGS) $(CPPFLAGS) $(STATIC_RT) -o $@ $< $(LDLIBS_Z)
 
-$(EXTRACT_BIN): extract_barcodes.cpp | $(BIN_DIR)
-	$(CXX) $(CXXFLAGS) -o $@ $<
+$(BIN_DIR)/bdb-query: $(SRC_DIR)/query.cpp $(HEADERS) | $(BIN_DIR)
+	$(CXX) $(CXXFLAGS) $(CPPFLAGS) $(STATIC_RT) -o $@ $< $(LDLIBS_Z)
 
-# ── Cleanup ────────────────────────────────────────────────────────────────
+$(BIN_DIR)/bdb-merge: $(SRC_DIR)/merge.cpp $(HEADERS) | $(BIN_DIR)
+	$(CXX) $(CXXFLAGS) $(CPPFLAGS) $(STATIC_RT) -o $@ $< $(LDLIBS_Z)
+
+# Run the same suite `barcodesdb selftest` runs, against ./bin
+test: all
+	PATH=$(CURDIR)/$(BIN_DIR):$$PATH PYTHONPATH=$(CURDIR)/src \
+	  python3 -c "from barcodesdb.selftest import run_selftest; raise SystemExit(run_selftest())"
+
 clean:
 	rm -rf $(BIN_DIR)
-
-clean-deps:
-	rm -rf $(JSON_DIR)
-
-distclean: clean clean-deps

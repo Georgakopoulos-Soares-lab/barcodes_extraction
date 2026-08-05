@@ -10,6 +10,7 @@
 #include <thread>
 #include <atomic>
 #include <algorithm>
+#include "common.hpp"   // bdb::default_threads()
 
 struct MMapFile {
     int fd{-1};
@@ -95,7 +96,7 @@ int main(int argc, char** argv){
     MMapFile mm_out; if(!mmap_write(out_path, byte_size, mm_out)) return 3;
 
     // Parallel OR
-    unsigned threads = std::thread::hardware_concurrency();
+    unsigned threads = bdb::default_threads();
     if(threads==0) threads=4;
     std::vector<std::thread> pool;
     std::atomic<size_t> next{0};

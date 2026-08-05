@@ -1,0 +1,54 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "barcodesdb"
+version = "1.0.0"
+description = "Find DNA barcodes that are absent from any genome, metagenome or read collection you choose"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { file = "LICENSE" }
+authors = [
+    { name = "Georgakopoulos-Soares Lab" },
+]
+keywords = [
+    "bioinformatics", "kmer", "nullomer", "barcode", "dna",
+    "metagenomics", "sequence-design", "genomics",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS :: MacOS X",
+    "Programming Language :: C++",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/Georgakopoulos-Soares-lab/barcodes_extraction"
+Repository = "https://github.com/Georgakopoulos-Soares-lab/barcodes_extraction"
+Issues = "https://github.com/Georgakopoulos-Soares-lab/barcodes_extraction/issues"
+
+[project.scripts]
+barcodesdb = "barcodesdb.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+barcodesdb = ["_bin/*"]

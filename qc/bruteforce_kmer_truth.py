@@ -22,13 +22,13 @@ import json
 import sys
 
 
-# ── GC%-first encoder (matches barcodes.cpp GCEncoder exactly) ───────────
+# ── GC%-first encoder (matches cpp/extract.cpp GCEncoder exactly) ───────────
 
 class GCEncoder:
     """Reproduce the production GC%-first k-mer encoding.
 
     K-mers are ordered first by GC count, then lexicographically (A<C<G<T)
-    within each GC bucket.  This matches the encoding in barcodes.cpp.
+    within each GC bucket.  This matches the encoding in cpp/extract.cpp.
     """
 
     def __init__(self, k: int):

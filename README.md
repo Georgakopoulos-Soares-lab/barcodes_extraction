@@ -16,11 +16,10 @@ in your organism's genome will show up in your sequencing reads whether or not
 your construct is there, and you cannot tell the two apart. A barcode absent from
 the whole database cannot produce that ambiguity.
 
-**The database is yours.** Point it at the tree of life, at one bacterial genome,
-at your lab's assemblies, or at a metagenome from the environment you actually
-work in. "Absent" always means *absent from what you indexed*, and the tool is
-built so you can state exactly what that was — and re-check any candidate against
-it later.
+You choose the database. It can be the tree of life, a single bacterial genome,
+your own assemblies, or a metagenome from the environment you work in. Absence is
+always relative to what was indexed, so the tool records what that was and lets
+you re-check any candidate against it later.
 
 ---
 
